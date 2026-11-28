@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <functional>
 #include <future>
 #include <iostream>
 #include <memory>
@@ -13,6 +14,17 @@
 #include <vector>
 
 namespace {
+template <typename F, typename... Args>
+concept CanEnqueue = requires(tpool::ThreadPool& pool, F&& f, Args&&... args) {
+    pool.enqueue(std::forward<F>(f), std::forward<Args>(args)...);
+};
+
+using UnaryTask = int (*)(int);
+static_assert(CanEnqueue<UnaryTask, int>);
+static_assert(!CanEnqueue<UnaryTask, const char*>);
+static_assert(!CanEnqueue<UnaryTask>);
+static_assert(!CanEnqueue<int>);
+
 int failures = 0;
 
 void check(bool condition, const char* message) {
@@ -53,6 +65,31 @@ void test_multiple_arguments() {
         [](std::string a, const std::string& b) { return a + b; },
         std::string("foo"), std::string("bar"));
     check(f.get() == "foobar", "multiple arguments are forwarded");
+}
+
+void test_lvalue_arguments_are_copied() {
+    tpool::ThreadPool pool(1);
+    std::string original = "before";
+    std::future<std::string> f = pool.enqueue(
+        [](std::string value) { return value; }, original);
+    original = "after";
+    check(f.get() == "before", "lvalue argument is stored by value");
+    check(original == "after", "task does not modify the original argument");
+}
+
+void test_reference_arguments() {
+    tpool::ThreadPool pool(1);
+    int value = 10;
+    std::future<void> f = pool.enqueue(
+        [](int& argument) { argument += 5; }, std::ref(value));
+    f.get();
+    check(value == 15, "reference argument modifies the original object");
+
+    std::future<bool> unwrapped = pool.enqueue(
+        [](auto&& argument) -> bool {
+            return std::same_as<decltype(argument), int&>;
+        }, std::ref(value));
+    check(unwrapped.get(), "reference wrapper is unwrapped for generic callables");
 }
 
 void test_exception_propagates() {
@@ -162,6 +199,8 @@ int main() {
     test_future_result();
     test_void_task();
     test_multiple_arguments();
+    test_lvalue_arguments_are_copied();
+    test_reference_arguments();
     test_exception_propagates();
     test_many_tasks();
     test_parallel_execution();

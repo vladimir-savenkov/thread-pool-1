@@ -1,6 +1,7 @@
 #pragma once
 
 #include <condition_variable>
+#include <concepts>
 #include <cstddef>
 #include <functional>
 #include <future>
@@ -40,6 +41,7 @@ public:
     // задачи будет переброшено при вызове future::get().
     // Бросает std::runtime_error, если пул уже остановлен.
     template <typename F, typename... Args>
+        requires std::invocable<std::decay_t<F>, std::decay_t<Args>...>
     auto enqueue(F&& f, Args&&... args)
         -> std::future<std::invoke_result_t<std::decay_t<F>, std::decay_t<Args>...>>;
 
@@ -67,6 +69,7 @@ private:
 };
 
 template <typename F, typename... Args>
+    requires std::invocable<std::decay_t<F>, std::decay_t<Args>...>
 auto ThreadPool::enqueue(F&& f, Args&&... args)
     -> std::future<std::invoke_result_t<std::decay_t<F>, std::decay_t<Args>...>> {
     using Return = std::invoke_result_t<std::decay_t<F>, std::decay_t<Args>...>;

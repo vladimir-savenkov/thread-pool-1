@@ -53,8 +53,6 @@ void ThreadPool::wait_all() {
     done_cv_.wait(lock, [this] { return pending_ == 0; });
 }
 
-std::size_t ThreadPool::max_threads() const noexcept {
-    return max_threads_;
-}
+std::size_t ThreadPool::max_threads() const noexcept { return max_threads_; }
 
 }  // namespace tpool

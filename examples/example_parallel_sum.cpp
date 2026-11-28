@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <exception>
 #include <iostream>
 #include <thread>
 #include <vector>
@@ -23,7 +24,7 @@ std::uint64_t sum_range(std::uint64_t begin, std::uint64_t end) {
 
 }  // namespace
 
-int main() {
+int main() try {
     constexpr std::uint64_t kCount = 100000000;  // Суммируем 1..100000000.
 
     const unsigned int hw = std::thread::hardware_concurrency();
@@ -40,22 +41,20 @@ int main() {
     for (std::future<std::uint64_t>& part : parts) {
         parallel_total += part.get();
     }
-    const auto parallel_time =
-        std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - parallel_start);
+    const auto parallel_time = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - parallel_start);
 
     const auto sequential_start = std::chrono::steady_clock::now();
     const std::uint64_t sequential_total = sum_range(1, kCount);
-    const auto sequential_time =
-        std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - sequential_start);
+    const auto sequential_time = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - sequential_start);
 
     const std::uint64_t expected = kCount * (kCount + 1) / 2;
     std::cout << "Потоков в пуле:  " << pool.max_threads() << '\n';
-    std::cout << "Параллельная сумма:   " << parallel_total
-              << " (" << parallel_time.count() << " мс)\n";
-    std::cout << "Последовательная сумма: " << sequential_total
-              << " (" << sequential_time.count() << " мс)\n";
+    std::cout << "Параллельная сумма:   " << parallel_total << " (" << parallel_time.count()
+              << " мс)\n";
+    std::cout << "Последовательная сумма: " << sequential_total << " (" << sequential_time.count()
+              << " мс)\n";
     std::cout << "Ожидаемое значение:   " << expected << '\n';
 
     if (parallel_total != expected || sequential_total != expected) {
@@ -64,4 +63,10 @@ int main() {
     }
     std::cout << "Суммы сошлись.\n";
     return 0;
+} catch (const std::exception& error) {
+    std::cerr << "Ошибка: " << error.what() << '\n';
+    return 1;
+} catch (...) {
+    std::cerr << "Неизвестная ошибка\n";
+    return 1;
 }

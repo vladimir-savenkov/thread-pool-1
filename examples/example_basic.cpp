@@ -2,10 +2,11 @@
 // получение результатов через std::future.
 #include "thread_pool.h"
 
+#include <exception>
 #include <iostream>
 #include <string>
 
-int main() {
+int main() try {
     tpool::ThreadPool pool(4);
 
     // Задача с двумя аргументами и числовым результатом.
@@ -29,4 +30,10 @@ int main() {
     std::cout << greeting.get();
     std::cout << "Ответ на главный вопрос: " << answer.get() << '\n';
     return 0;
+} catch (const std::exception& error) {
+    std::cerr << "Ошибка: " << error.what() << '\n';
+    return 1;
+} catch (...) {
+    std::cerr << "Неизвестная ошибка\n";
+    return 1;
 }

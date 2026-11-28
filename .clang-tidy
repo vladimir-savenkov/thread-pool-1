@@ -1,0 +1,17 @@
+# Набор проверок из tls-echo-server, включая заголовки публичного API.
+# Исключения сохраняют стиль проекта: обычные возвращаемые типы,
+# короткие идиоматические имена и числовые значения в тестах/примерах.
+Checks: >
+  -*,
+  bugprone-*,
+  performance-*,
+  modernize-*,
+  readability-*,
+  -bugprone-easily-swappable-parameters,
+  -modernize-use-nodiscard,
+  -modernize-use-trailing-return-type,
+  -readability-braces-around-statements,
+  -readability-identifier-length,
+  -readability-magic-numbers
+HeaderFilterRegex: 'include/.*'
+WarningsAsErrors: '*'

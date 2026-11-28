@@ -64,7 +64,7 @@ private:
     std::condition_variable cv_;
     bool stop_ = false;
 
-    std::size_t pending_ = 0;          // Задач в очереди плюс выполняющихся.
+    std::size_t pending_ = 0;  // Задач в очереди плюс выполняющихся.
     std::condition_variable done_cv_;  // Сигналит, когда pending_ обнулился.
 };
 

@@ -6,6 +6,7 @@
 #include <functional>
 #include <future>
 #include <iostream>
+#include <latch>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -40,6 +41,7 @@ void check_throws(Function function, const char* message) {
         function();
         check(false, message);
     } catch (const Exception&) {
+        return;
     } catch (...) {
         check(false, message);
     }
@@ -61,17 +63,16 @@ void test_void_task() {
 
 void test_multiple_arguments() {
     tpool::ThreadPool pool(2);
-    std::future<std::string> f = pool.enqueue(
-        [](std::string a, const std::string& b) { return a + b; },
-        std::string("foo"), std::string("bar"));
+    std::future<std::string> f =
+        pool.enqueue([](std::string a, const std::string& b) { return std::move(a) + b; },
+                     std::string("foo"), std::string("bar"));
     check(f.get() == "foobar", "multiple arguments are forwarded");
 }
 
 void test_lvalue_arguments_are_copied() {
     tpool::ThreadPool pool(1);
     std::string original = "before";
-    std::future<std::string> f = pool.enqueue(
-        [](std::string value) { return value; }, original);
+    std::future<std::string> f = pool.enqueue([](std::string value) { return value; }, original);
     original = "after";
     check(f.get() == "before", "lvalue argument is stored by value");
     check(original == "after", "task does not modify the original argument");
@@ -80,23 +81,19 @@ void test_lvalue_arguments_are_copied() {
 void test_reference_arguments() {
     tpool::ThreadPool pool(1);
     int value = 10;
-    std::future<void> f = pool.enqueue(
-        [](int& argument) { argument += 5; }, std::ref(value));
+    std::future<void> f = pool.enqueue([](int& argument) { argument += 5; }, std::ref(value));
     f.get();
     check(value == 15, "reference argument modifies the original object");
 
-    std::future<bool> unwrapped = pool.enqueue(
-        [](auto&& argument) -> bool {
-            return std::same_as<decltype(argument), int&>;
-        }, std::ref(value));
+    std::future<bool> unwrapped =
+        pool.enqueue([](auto&& argument) -> bool { return std::same_as<decltype(argument), int&>; },
+                     std::ref(value));
     check(unwrapped.get(), "reference wrapper is unwrapped for generic callables");
 }
 
 void test_exception_propagates() {
     tpool::ThreadPool pool(2);
-    std::future<int> f = pool.enqueue([]() -> int {
-        throw std::runtime_error("boom");
-    });
+    std::future<int> f = pool.enqueue([]() -> int { throw std::runtime_error("boom"); });
     check_throws<std::runtime_error>([&f] { static_cast<void>(f.get()); },
                                      "task exception propagates through future");
 }
@@ -118,23 +115,47 @@ void test_parallel_execution() {
     std::vector<std::future<void>> futures;
     futures.reserve(4);
     for (int i = 0; i < 4; ++i) {
-        futures.push_back(pool.enqueue([] {
-            std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        }));
+        futures.push_back(
+            pool.enqueue([] { std::this_thread::sleep_for(std::chrono::milliseconds(200)); }));
     }
     for (std::future<void>& f : futures) {
         f.get();
     }
     const auto elapsed = std::chrono::steady_clock::now() - start;
     // Последовательное выполнение заняло бы 800 мс, параллельное — около 200 мс.
-    check(elapsed < std::chrono::milliseconds(550),
-          "independent tasks run in parallel");
+    check(elapsed < std::chrono::milliseconds(550), "independent tasks run in parallel");
+}
+
+void test_concurrent_producers() {
+    constexpr int kProducers = 4;
+    constexpr int kTasksPerProducer = 250;
+    tpool::ThreadPool pool(4);
+    std::atomic<int> counter{0};
+    std::latch ready(kProducers);
+    std::vector<std::thread> producers;
+    producers.reserve(kProducers);
+    for (int i = 0; i < kProducers; ++i) {
+        producers.emplace_back([&] {
+            ready.arrive_and_wait();
+            for (int task = 0; task < kTasksPerProducer; ++task) {
+                pool.enqueue([&counter] { ++counter; });
+            }
+        });
+    }
+    for (std::thread& producer : producers) {
+        producer.join();
+    }
+    pool.wait_all();
+    check(counter.load() == kProducers * kTasksPerProducer,
+          "concurrent producers enqueue all tasks without loss");
 }
 
 void test_fifo_order_single_worker() {
     tpool::ThreadPool pool(1);
     std::vector<int> order;
     std::vector<std::future<void>> futures;
+    order.reserve(50);
+    futures.reserve(50);
     for (int i = 0; i < 50; ++i) {
         futures.push_back(pool.enqueue([&order, i] { order.push_back(i); }));
     }
@@ -165,8 +186,7 @@ void test_wait_all() {
 void test_move_only_arguments_and_callables() {
     tpool::ThreadPool pool(2);
     std::unique_ptr<int> ptr(new int(42));
-    std::future<int> f1 =
-        pool.enqueue([](std::unique_ptr<int> p) { return *p; }, std::move(ptr));
+    std::future<int> f1 = pool.enqueue([](std::unique_ptr<int> p) { return *p; }, std::move(ptr));
     check(f1.get() == 42, "move-only argument is supported");
 
     std::unique_ptr<int> captured(new int(7));
@@ -195,7 +215,7 @@ void test_destructor_waits_pending_tasks() {
 
 }  // namespace
 
-int main() {
+int main() try {
     test_future_result();
     test_void_task();
     test_multiple_arguments();
@@ -203,6 +223,7 @@ int main() {
     test_reference_arguments();
     test_exception_propagates();
     test_many_tasks();
+    test_concurrent_producers();
     test_parallel_execution();
     test_fifo_order_single_worker();
     test_wait_all();
@@ -215,4 +236,10 @@ int main() {
         std::cout << "Все тесты пула потоков пройдены\n";
     }
     return failures == 0 ? 0 : 1;
+} catch (const std::exception& error) {
+    std::cerr << "Неожиданное исключение в тестах: " << error.what() << '\n';
+    return 1;
+} catch (...) {
+    std::cerr << "Неизвестное исключение в тестах\n";
+    return 1;
 }

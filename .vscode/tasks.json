@@ -21,6 +21,48 @@
                 "kind": "test",
                 "isDefault": true
             }
+        },
+        {
+            "label": "format: check",
+            "type": "shell",
+            "command": "bash scripts/format.sh",
+            "problemMatcher": []
+        },
+        {
+            "label": "format: fix",
+            "type": "shell",
+            "command": "bash scripts/format.sh --fix",
+            "problemMatcher": []
+        },
+        {
+            "label": "clang-tidy",
+            "type": "shell",
+            "command": "bash scripts/clang_tidy.sh",
+            "problemMatcher": ["$gcc"]
+        },
+        {
+            "label": "coverage",
+            "type": "shell",
+            "command": "bash scripts/coverage.sh",
+            "problemMatcher": []
+        },
+        {
+            "label": "asan",
+            "type": "shell",
+            "command": "bash scripts/sanitizers.sh address",
+            "problemMatcher": ["$gcc"]
+        },
+        {
+            "label": "tsan",
+            "type": "shell",
+            "command": "bash scripts/sanitizers.sh thread",
+            "problemMatcher": ["$gcc"]
+        },
+        {
+            "label": "msan",
+            "type": "shell",
+            "command": "bash scripts/sanitizers.sh memory",
+            "problemMatcher": ["$gcc"]
         }
     ]
 }

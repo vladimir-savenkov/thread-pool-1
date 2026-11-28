@@ -95,3 +95,93 @@ MinSizeRel) переключается в строке состояния в р�
 или настройкой `cmake.buildType`. Учтите, что переключение перенастроит
 текущий каталог — для параллельного хранения Debug и Release собирайте
 руками в `build/debug` и `build/release`, как показано выше.
+
+## Проверки качества
+
+Настройки clang-format, clang-tidy, покрытия и санитайзеров перенесены
+из `tls-echo-server` и адаптированы к пулу потоков. Инструменты нужны
+только для разработки; обычная сборка дополнительных зависимостей не требует.
+
+Инструменты для Ubuntu 24.04:
+
+```bash
+sudo apt-get install clang-18 clang-format-18 clang-tidy-18 cmake ninja-build g++ python3
+```
+
+Форматирование закреплено за LLVM 18. Все команды запускаются из корня
+репозитория; скрипты также умеют находить корень независимо от текущего каталога.
+
+```bash
+bash scripts/format.sh          # проверить стиль
+bash scripts/format.sh --fix    # применить форматирование
+bash scripts/clang_tidy.sh      # анализ src/, tests/, examples/ и заголовков include/
+```
+
+clang-tidy использует `build/debug/tidy/compile_commands.json` и считает
+предупреждения ошибками. Пути к утилитам можно переопределить переменными
+`CLANG_FORMAT` и `CLANG_TIDY` (требуется версия 18), компилятор — `CXX`.
+Число параллельных заданий сборки задаётся `BUILD_JOBS` (по умолчанию 2).
+Те же проверки доступны среди задач VS Code.
+
+### Покрытие тестами
+
+```bash
+bash scripts/coverage.sh
+```
+
+Скрипт собирает GCC с `ENABLE_COVERAGE=ON`, запускает CTest и формирует
+`build/debug/coverage/coverage-report/coverage.txt` и `coverage.md`.
+Отчёт учитывает строки в `src/` и `include/`, объединяя экземпляры
+шаблонов из разных единиц трансляции. Тесты, примеры и системные заголовки
+в процент покрытия не входят. Сами примеры запускаются как smoke-тесты
+через CTest вместе с `thread_pool_tests`.
+
+Перед каждым прогоном старые счётчики `.gcda` удаляются. Используйте
+соответствующие друг другу версии GCC и gcov: при необходимости задайте
+`CXX=g++-13 GCOV=gcov-13 bash scripts/coverage.sh` в свежем каталоге сборки.
+
+### ASan и TSan
+
+```bash
+bash scripts/sanitizers.sh address    # ошибки памяти и утечки
+bash scripts/sanitizers.sh thread     # гонки данных
+```
+
+Сборки независимы: `build/debug/asan` и `build/debug/tsan`. Обе запускают
+все тесты и оба примера, завершаясь с ошибкой при отчёте санитайзера.
+ASan включает проверку утечек. CMake-опция `THREAD_POOL_SANITIZER`
+принимает ровно одно значение: `address`, `thread` или `memory`.
+Санитайзеры и покрытие включаются в отдельных каталогах сборки.
+
+### MSan
+
+MemorySanitizer проверяет использование неинициализированной памяти.
+Для достоверного результата нужны также инструментированные libc++ и
+libc++abi; системная libstdc++ для этой проверки не подходит.
+Подготовка закреплена за LLVM 18.1.8 и Clang 18:
+
+```bash
+bash scripts/build_msan_libcxx.sh    # скачать и собрать стандартную библиотеку
+bash scripts/sanitizers.sh memory   # тесты и примеры в build/debug/msan
+```
+
+Первая команда требует Git, доступа к GitHub и времени на сборку LLVM runtimes.
+Результат сохраняется в `build/debug/msan-libcxx`. Можно повторно использовать
+совместимую библиотеку, уже собранную с MSan, указав её префикс:
+
+```bash
+bash scripts/sanitizers.sh memory /path/to/instrumented-libcxx
+```
+
+MSan запускается с отслеживанием происхождения неинициализированных значений.
+Ошибка инициализации runtime санитайзера также считается провалом: скрипты
+не скрывают такие сбои и не повторяют тесты до случайного успеха.
+
+### CI
+
+`.github/workflows/ci.yml` запускается при push и pull request в `master`,
+а также вручную. Он проверяет GCC и Clang в Debug/Release с `-Werror`,
+стиль clang-format-18, анализ clang-tidy-18, ASan, TSan, MSan и покрытие.
+Инструментированная libc++ для MSan кешируется. Отчёт покрытия публикуется
+в summary и артефактах GitHub Actions; при падении санитайзеров сохраняются
+логи CTest.

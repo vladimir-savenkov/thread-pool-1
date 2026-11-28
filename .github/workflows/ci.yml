@@ -1,0 +1,139 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.compiler }} / ${{ matrix.build.type }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [g++, clang++-18]
+        build:
+          - {type: Debug, directory: debug}
+          - {type: Release, directory: release}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes g++ clang-18 cmake ninja-build
+      - name: Configure
+        run: >-
+          cmake -S . -B build/${{ matrix.build.directory }} -G Ninja
+          -DCMAKE_BUILD_TYPE=${{ matrix.build.type }}
+          -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
+          -DTHREAD_POOL_WERROR=ON
+      - name: Build
+        run: cmake --build build/${{ matrix.build.directory }} --parallel 2
+      - name: Run tests and examples
+        run: ctest --test-dir build/${{ matrix.build.directory }} --output-on-failure
+      - name: Check shell utilities
+        run: |
+          for script in scripts/*.sh; do
+            bash -n "$script"
+          done
+
+  clang-format:
+    name: clang-format 18
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install clang-format
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang-format-18
+      - name: Check formatting
+        run: bash scripts/format.sh
+
+  clang-tidy:
+    name: clang-tidy 18
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang-18 clang-tidy-18 cmake ninja-build
+      - name: Analyze sources, tests and examples
+        run: bash scripts/clang_tidy.sh
+
+  sanitizers:
+    name: ${{ matrix.sanitizer }} / Debug
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [address, thread]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang-18 cmake ninja-build
+      - name: Run tests and examples with sanitizer
+        run: bash scripts/sanitizers.sh ${{ matrix.sanitizer }}
+      - name: Upload test logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sanitizer-${{ matrix.sanitizer }}-logs
+          path: build/debug/*san/Testing/Temporary/
+          if-no-files-found: ignore
+
+  memory-sanitizer:
+    name: memory / Debug
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang-18 cmake ninja-build
+      - name: Cache instrumented libc++ and libc++abi
+        id: libcxx-cache
+        uses: actions/cache@v6
+        with:
+          path: build/debug/msan-libcxx
+          key: msan-libcxx-llvm-18.1.8-ubuntu-24.04-${{ hashFiles('scripts/build_msan_libcxx.sh') }}
+      - name: Build instrumented standard library
+        if: steps.libcxx-cache.outputs.cache-hit != 'true'
+        run: bash scripts/build_msan_libcxx.sh
+      - name: Run tests and examples with MemorySanitizer
+        run: bash scripts/sanitizers.sh memory
+      - name: Upload test logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: memory-sanitizer-logs
+          path: build/debug/msan/Testing/Temporary/
+          if-no-files-found: ignore
+
+  coverage:
+    name: coverage / GCC
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes g++ cmake ninja-build python3
+      - name: Measure coverage
+        run: bash scripts/coverage.sh
+      - name: Publish summary
+        run: cat build/debug/coverage/coverage-report/coverage.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload coverage reports
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-report
+          path: build/debug/coverage/coverage-report/

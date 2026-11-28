@@ -44,9 +44,15 @@
 - `examples/example_basic.cpp` — задачи с аргументами и future.
 - `examples/example_parallel_sum.cpp` — параллельное суммирование.
 - `.vscode/` — настройки открытия проекта в Visual Studio Code.
+- `.clang-format`, `.clang-tidy` — стиль и статический анализ (LLVM 18).
+- `scripts/` — проверки стиля, clang-tidy, покрытия и санитайзеров,
+  подготовка инструментированных libc++/libc++abi для MSan.
+- `.github/workflows/ci.yml` — GCC/Clang Debug/Release, анализ, покрытие,
+  ASan, TSan и MSan.
 - `CMakeLists.txt` — единственный файл сборки: библиотека `thread_pool`,
   тест, два примера. Сборка — только из подкаталогов `build/`:
-  `build/debug` (Debug) и `build/release` (Release).
+  `build/debug` (Debug) и `build/release` (Release). Проверки качества
+  используют отдельные подкаталоги `build/debug/`.
 
 ## Сборка и запуск
 
@@ -63,20 +69,45 @@ ctest --test-dir build/debug --output-on-failure
 
 Тестового фреймворка нет: тест — программа с `main()`, где макрос
 `check()` считает ошибки, а ненулевой код выхода означает провал.
-Запуск — через CTest (`ctest --test-dir build --output-on-failure`),
-имя теста: `thread_pool_tests`.
+Запуск — через CTest (`ctest --test-dir build/debug --output-on-failure`).
+Основной тест — `thread_pool_tests`; оба примера также зарегистрированы
+как smoke-тесты. Всем трём проверкам задан таймаут 60 секунд.
 
 Покрываемые сценарии: результат через future, void-задачи, несколько
 аргументов, проброс исключений, 1000 задач на 8 потоков, параллельность
 (по времени), FIFO при одном потоке, `wait_all`, move-only аргументы и
 захваты, геттер `max_threads`, отказ от нуля потоков, деструктор,
-дожидающийся очередь.
+дожидающийся очередь, копирование lvalue, `std::ref`, конкурентная постановка
+задач четырьмя производителями и ограничения `enqueue` при компиляции.
+
+Проверки качества (команды из корня):
+
+```bash
+bash scripts/format.sh
+bash scripts/clang_tidy.sh
+bash scripts/coverage.sh
+bash scripts/sanitizers.sh address
+bash scripts/sanitizers.sh thread
+bash scripts/build_msan_libcxx.sh    # один раз; требует GitHub и Clang 18
+bash scripts/sanitizers.sh memory   # либо передайте готовый libcxx-prefix
+```
+
+Покрытие использует GCC/gcov, учитывает только `src/` и `include/`, объединяет
+строки заголовков и очищает старые счётчики. MSan требует инструментировать
+всю стандартную библиотеку, включая libc++abi. Не подменяйте её системной
+libstdc++, не подавляйте отчёты санитайзеров и не скрывайте ошибки запуска.
+ASan, TSan, MSan и покрытие всегда собираются отдельно.
 
 ## Соглашения по стилю
 
 - Стандарт — C++20; сборка с `-Wall -Wextra -Wpedantic`; опция
   `THREAD_POOL_WERROR=ON` добавляет `-Werror` — предупреждения
   недопустимы.
+- Стиль задан `.clang-format` (Google, 4 пробела, 100 колонок,
+  без сортировки include). Перед коммитом выполняйте `bash scripts/format.sh`
+  именно clang-format-18; для исправления используйте `--fix`.
+- clang-tidy-18 проверяет исходники, тесты, примеры и публичный заголовок
+  по `.clang-tidy`. Для анализа CMake всегда экспортирует compile_commands.json.
 - Комментарии и пользовательские сообщения — на русском; сообщения
   проверок в тестах — на английском (как в соседнем проекте
   tls-echo-server).
